@@ -32,3 +32,11 @@ password recovery on the hosted URL.
 
 The included tests exercise the browser-side IndexedDB cache and sync logic.
 Database and extension integration tests stay in the original repository.
+
+## GitHub Pages
+
+Under Settings > Pages, select GitHub Actions as the source. In Settings >
+Secrets and variables > Actions > Variables, set VITE_SUPABASE_URL and
+VITE_SUPABASE_PUBLISHABLE_KEY using the shared intranet quiz project values.
+Run "Deploy teacher dashboard to GitHub Pages" from Actions, or push to main.
+The workflow builds and publishes dist. Use only the publishable API key.
