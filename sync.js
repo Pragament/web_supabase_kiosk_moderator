@@ -4,7 +4,7 @@ const scopeIndex = '[project+teacher+class_code+report_date]';
 const primary = '[project+teacher+id]';
 const metaPrimary = '[project+teacher+class_code+report_date+stream]';
 const scopeFields = 'id,class_code,report_date,updated_at,deleted_at';
-const details = 'student_id,app_name,process_name,pc_name,timestamp';
+const details = 'student_id,app_name,process_name,pc_name,timestamp,student_session_id';
 export const columns = {
   usage_logs: `${scopeFields},${details},student_name,usage_duration_seconds`,
   pc_activity_logs: `${scopeFields},${details},action`,

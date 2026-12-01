@@ -31,6 +31,7 @@ let work;
 let controller;
 let page = 0;
 let view = {data: [], totals: []};
+const rosterByClass = new Map();
 let report = {headings: [], rows: []};
 const tell = (text) => { $('message').textContent = text; };
 const owner = () => [project, session.user.id];
@@ -39,6 +40,9 @@ const isVerified = () => !!session && Date.now() < expiry;
 const classes = () => $('class-filter').value ? [$('class-filter').value] : allowed;
 const controlPanel = client ? classControl(client, isVerified, async () => {
   await run((signal) => loadView(signal, true));
+}, (classCode, rows) => {
+  rosterByClass.set(classCode, rows);
+  render();
 }) : null;
 
 function selectOptions(select, entries, first) {
@@ -215,7 +219,18 @@ function element(tag, text) {
 }
 
 const duration = (seconds) => seconds == null ? 'Unavailable' : `${seconds} s`;
-const nameOf = (row) => row.student_name || row.student_id || 'Unidentified';
+function studentName(row) {
+  const roster = rosterByClass.get(row.class_code) ?? [];
+  if (row.student_session_id) {
+    return roster.find((student) => student.student_session === row.student_session_id)?.student_name
+      ?? row.student_name;
+  }
+  const options = new Set(roster.filter((student) => row.student_id === student.roll_number
+    && row.pc_name === student.pc_name && institutionDate(new Date(student.last_seen)) === row.report_date)
+    .map((student) => student.student_name).filter(Boolean));
+  return options.size === 1 ? options.values().next().value : row.student_name;
+}
+const nameOf = (row) => studentName(row) || 'Unidentified';
 const number = (value) => Number(value) || 0;
 
 function render(all = false) {
@@ -225,7 +240,7 @@ function render(all = false) {
   const action = $('action-filter').value;
   const sort = $('sort').value;
   const matches = (row) => (!app || app === row.app_name)
-    && (!search || [row.student_name, row.student_id].some((value) => value?.toLocaleLowerCase().includes(search)));
+    && (!search || [studentName(row), row.student_id].some((value) => value?.toLocaleLowerCase().includes(search)));
   const totals = view.totals.filter(matches);
   const source = view.data.filter((row) => matches(row) && (!action || (details ? row.action === action
     : number(action === 'OPENED' ? row.total_open_count : row.total_blocked_count) > 0)));
@@ -368,6 +383,7 @@ $('logout').addEventListener('click', async () => {
   controller?.abort();
   expiry = 0;
   $('dashboard').hidden = true;
+  rosterByClass.clear();
   controlPanel?.reset();
   clearView();
   tell('Signing out…');
@@ -402,7 +418,8 @@ window.addEventListener('online', () => {
 function checkDateAndAccess() {
   if (session && !isVerified()) {
     $('dashboard').hidden = true;
-    controlPanel?.reset();
+    rosterByClass.clear();
+  controlPanel?.reset();
     $('login-panel').hidden = false;
     clearView();
     tell('Verify your session online to view cached activity.');

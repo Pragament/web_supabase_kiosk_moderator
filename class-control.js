@@ -5,7 +5,7 @@ const managedApps = [
   'teams.exe', 'zoom.exe', 'discord.exe', 'spotify.exe', 'blender.exe',
 ].sort();
 
-export function classControl(client, authorized, onClassCreated) {
+export function classControl(client, authorized, onClassCreated, onPresence) {
   const $ = (id) => document.getElementById(id);
   const panel = $('class-control');
   const tell = (message) => { $('class-message').textContent = message; };
@@ -43,6 +43,7 @@ export function classControl(client, authorized, onClassCreated) {
     const rows = selected ? await rpc('kiosk_class_presence', {p_session: selected.id}) : [];
     if (version !== generation || !allowed() || current()?.id !== selected?.id) return;
     devices = rows;
+    onPresence($('managed-class').value, rows);
     const computers = new Map(rows.map((row) => [row.device_id, row.pc_name]));
     reloadOptions($('website-target'), [['All computers', ''], ...[...computers].map(([id, name]) => [name, id])]);
     reloadOptions($('policy-target'), [['All computers', 'CLASS'], ...rows.filter((row) => row.online)
@@ -55,6 +56,31 @@ export function classControl(client, authorized, onClassCreated) {
       for (const value of [row.student_name, row.roll_number, row.pc_name, row.online ? 'Online' : 'Offline',
         new Date(row.last_seen).toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'}),
         `${status} · v${row.applied_version ?? '–'}`]) {
+        const td = document.createElement('td');
+        td.textContent = value;
+        tr.append(td);
+      }
+      return tr;
+    }));
+  }
+  async function loadComputers(classCode, version) {
+    let computers = [];
+    let message = '';
+    try {
+      if (classCode) computers = await rpc('kiosk_class_computers', {p_class: classCode});
+      if (!computers.length) message = 'No registered computers for this class.';
+    } catch {
+      message = 'Registered computer status is unavailable.';
+    }
+    if (version !== generation || !allowed() || $('managed-class').value !== classCode) return;
+    const active = new Set(devices.filter((row) => row.online).map((row) => row.device_id));
+    $('computer-status').textContent = message;
+    $('computer-rows').replaceChildren(...computers.map((row) => {
+      const tr = document.createElement('tr');
+      const connection = row.online ? (active.has(row.device_id) ? 'In class' : 'Online, waiting') : 'Offline';
+      const baseline = row.edge_baseline == null ? 'Unknown' : row.edge_baseline ? 'Edge baseline (managed apps)' : 'Off';
+      for (const value of [row.pc_name, connection, baseline, row.last_seen
+        ? new Date(row.last_seen).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'}) : '—']) {
         const td = document.createElement('td');
         td.textContent = value;
         tr.append(td);
@@ -111,10 +137,9 @@ export function classControl(client, authorized, onClassCreated) {
     for (const app of [...new Set([...managedApps, ...effective.keys()])].sort()) {
       const rule = effective.get(app);
       const unavailable = !managedApps.includes(app);
-      const protectedApp = app === 'code.exe';
       const tr = document.createElement('tr');
-      const status = unavailable ? 'Unsupported' : (!protectedApp && (rule?.blocked ?? allowlist)) ? 'Blocked' : 'Allowed';
-      for (const value of [app, status, protectedApp ? 'Protected' : rule?.scope ?? 'Class default']) {
+      const status = unavailable ? 'Unsupported' : (rule?.blocked ?? allowlist) ? 'Blocked' : 'Allowed';
+      for (const value of [app, status, rule?.scope ?? 'Class default']) {
         const td = document.createElement('td');
         td.textContent = value;
         tr.append(td);
@@ -133,6 +158,7 @@ export function classControl(client, authorized, onClassCreated) {
     $('class-code').textContent = current()?.active ? `Join code ${current().join_code} · Policy v${current().policy_version}` : '';
     if (current()?.app_mode) $('app-mode').value = current().app_mode;
     await presence();
+    await loadComputers(code, version);
     const selected = current();
     await loadWebsiteRules(selected, version);
     try {
@@ -170,7 +196,7 @@ export function classControl(client, authorized, onClassCreated) {
     devices = [];
     $('app-policy-rows').replaceChildren();
     for (const id of ['managed-class', 'managed-session', 'class-presence', 'policy-target',
-      'website-target', 'website-rule-rows', 'website-policy-status']) $(id).replaceChildren();
+      'website-target', 'website-rule-rows', 'website-policy-status', 'computer-rows', 'computer-status']) $(id).replaceChildren();
     for (const id of ['class-code', 'class-message']) $(id).textContent = '';
     panel.open = false;
     controls();
@@ -216,8 +242,8 @@ export function classControl(client, authorized, onClassCreated) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const app = form.get('process').trim().toLowerCase();
-    if (!managedApps.includes(app) || app === 'code.exe') {
-      tell('Enter a supported executable from the policy list. VS Code is protected.');
+    if (!managedApps.includes(app)) {
+      tell('Enter a supported executable from the policy list.');
       return;
     }
     const [scope, target] = form.get('target').split(':');
