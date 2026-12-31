@@ -37,7 +37,7 @@ first. Without it, detailed activity cannot be loaded.
 To keep Supabase usage low, the dashboard has no timed refresh. It loads data
 when the teacher opens or changes something, and with **Sync Latest Activity** for
 the report and **Refresh** for the class part. Without a connection it closes
-after 15 minutes.
+after 15 minutes and opens again when the connection is back.
 
 The included tests exercise the browser-side IndexedDB cache and sync logic.
 Database and extension integration tests stay in the original repository.

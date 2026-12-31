@@ -60,6 +60,9 @@ export function readMetadata(db, owner, classes, date, names) {
     classes.map((code) => [...owner, code, date, name])));
 }
 
+const metaPrimaryOf = ({project, teacher, class_code, report_date, stream}) =>
+  [project, teacher, class_code, report_date, stream];
+
 export async function synchronize({db, owner, classes, date, names, initialOnly, source,
   validate = async () => {}, pageSize = 500}) {
   const jobs = [];
@@ -73,12 +76,21 @@ export async function synchronize({db, owner, classes, date, names, initialOnly,
   if (!jobs.length) return null;
   const upper = await source.watermark();
   if (!upper) throw new Error('Reporting access is unavailable.');
+  // Nothing was written anywhere since the last time.
+  if (jobs.every(({previous}) => previous?.cursor?.[0] === upper)) {
+    await validate();
+    const syncedAt = new Date().toISOString();
+    await db.transaction('rw', db.sync_metadata, async () => {
+      for (const {previous} of jobs) await db.sync_metadata.update(metaPrimaryOf(previous), {syncedAt});
+    });
+    return {counts: {added: 0, updated: 0, deleted: 0}, syncedAt};
+  }
   for (const job of jobs) {
     let cursor = job.previous?.cursor;
     for (;;) {
       const page = await source.page({name: job.name, classCode: job.code, date, cursor, upper, pageSize});
       job.rows.push(...page);
-      if (!page.length) break;
+      if (page.length < pageSize) break;
       const last = page.at(-1);
       cursor = [last.updated_at, last.id];
     }

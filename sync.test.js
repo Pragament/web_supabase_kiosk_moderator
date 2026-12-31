@@ -63,7 +63,9 @@ test('scoped initial sync, cached reopening, changes, tombstones and atomic retr
     assert.deepEqual((await read()).map((row) => [row.id, row.student_name]), [['a', 'Updated'], ['e', 'Student']]);
     upper = third;
     assert.deepEqual((await sync(false)).counts, {added: 1, updated: 0, deleted: 0});
+    const requestsBeforeQuietSync = pages.length;
     assert.deepEqual((await sync(false)).counts, {added: 0, updated: 0, deleted: 0});
+    assert.equal(pages.length, requestsBeforeQuietSync, 'nothing new costs one request, for the watermark');
     await purge(db, owner, () => true, '2000-01-01T00:00:00Z');
     assert.equal((await read()).length, 3);
     await purge(db, owner, () => true, '2099-01-01T00:00:00Z');

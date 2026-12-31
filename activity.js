@@ -25,3 +25,9 @@ export function combineActivity(usage, activity) {
     ...activity.filter((row) => !matched.has(row)),
   ];
 }
+
+// The daily report is made by a job in the database that can be missing. The numbers are then counted here.
+export function countTotals(rows) {
+  return rows.map((row) => ({...row, total_usage_seconds: row.usage_duration_seconds ?? null,
+    total_open_count: row.action === 'OPENED' ? 1 : 0, total_blocked_count: row.action === 'BLOCKED' ? 1 : 0}));
+}

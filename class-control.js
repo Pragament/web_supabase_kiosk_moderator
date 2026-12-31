@@ -17,6 +17,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
   let generation = 0;
   let rules = [];
   let devices = [];
+  let freeing = null;
   const allowed = () => authorized() && navigator.onLine && panel.open;
   const current = () => sessions.find(({id}) => id === $('managed-session').value);
   const reloadOptions = (select, options) => {
@@ -27,6 +28,8 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     select.replaceChildren(...options.map(([text, value]) => new Option(text, value)));
     if (options.some(([, value]) => value === selected)) select.value = selected;
   };
+  const endTime = (row) => new Date(row.expires_at).toLocaleTimeString('en-IN',
+    {timeZone: 'Asia/Kolkata', hour: 'numeric', minute: '2-digit'});
   async function rpc(name, values) {
     const {data, error} = await client.rpc(name, values);
     if (error) throw new Error(error.message);
@@ -70,12 +73,34 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       return tr;
     }));
   }
+  // The first press asks again on the button itself, because the PC stops recording until it gets a number again.
+  function freeButton(row) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'secondary';
+    const label = () => freeing === row.device_id ? `Really free PC ${row.pc_name}?` : 'Free this number';
+    button.textContent = label();
+    button.addEventListener('click', () => {
+      if (freeing !== row.device_id) {
+        freeing = row.device_id;
+        button.textContent = label();
+        return;
+      }
+      freeing = null;
+      run(async () => {
+        await rpc('kiosk_free_pc', {p_device: row.device_id});
+        await loadSessions();
+        tell(`The number ${row.pc_name} is free. The next computer that is set up can use it.`);
+      });
+    });
+    return button;
+  }
   async function loadComputers(classCode, version) {
     let computers = [];
     let message = '';
     try {
       if (classCode) computers = await rpc('kiosk_class_computers', {p_class: classCode});
-      if (!computers.length) message = 'No registered computers for this class.';
+      if (!computers.length) message = 'No registered computers yet. Set up the kiosk on a PC and type its number.';
     } catch {
       message = 'Registered computer status is unavailable.';
     }
@@ -92,6 +117,9 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
         td.textContent = value;
         tr.append(td);
       }
+      const td = document.createElement('td');
+      if (row.can_free) td.append(freeButton(row));
+      tr.append(td);
       return tr;
     }));
   }
@@ -170,7 +198,8 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     reloadOptions($('managed-session'), sessions.map((row) =>
       [`${row.active ? 'Active' : 'Ended'} · ${new Date(row.started_at).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'})}`, row.id]));
     if (selectedId) $('managed-session').value = selectedId;
-    $('class-code').textContent = current()?.active ? `Join code ${current().join_code} · Policy v${current().policy_version}` : '';
+    $('class-code').textContent = current()?.active ? `The class ends by itself at ${endTime(current())}. Students sign in on the kiosk, no code needed. Policy v${current().policy_version}. Code for kiosks of the older setup: ${current().join_code}`
+      : current() ? 'This class session has ended and nothing is recorded. After Start class every student signs in again.' : '';
     showMode(current());
     $('class-updated').textContent = `Last updated ${new Date().toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'})}`;
     await presence();
@@ -233,18 +262,18 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       formElement.reset();
       await loadClasses();
       await onClassCreated();
-      tell('Class created. An administrator can enroll computers for this class.');
+      tell('Class created. Every registered computer can use it.');
     });
   });
   $('start-class').addEventListener('click', () => run(async () => {
     const id = await rpc('kiosk_start_class', {p_class: $('managed-class').value});
     await loadSessions(id);
-    tell('Class started.');
+    tell(current() ? `The class runs until ${endTime(current())}.` : 'Class started.');
   }));
   $('end-class').addEventListener('click', () => run(async () => {
     await rpc('kiosk_end_class', {p_session: current().id});
     await loadSessions();
-    tell('Class ended. Online kiosks will remove the policy at their next check.');
+    tell('Class ended. Kiosks that are on remove the policy within 2 minutes.');
   }));
   $('copy-code').addEventListener('click', () => run(async () => {
     await navigator.clipboard.writeText(current().join_code);
@@ -268,7 +297,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       const version = await rpc('kiosk_set_app_rule', {p_session: current().id, p_scope: scope,
         p_target: target || null, p_process: app, p_blocked: form.get('action') === 'block'});
       await loadSessions();
-      tell(`Policy v${version} saved. Device acknowledgements appear below.`);
+      tell(`Policy v${version} saved. The computers get it within 2 minutes, and their answers appear below.`);
     });
   });
   $('website-rule').addEventListener('submit', (event) => {
@@ -283,7 +312,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       const version = await rpc('kiosk_set_website_rule', {p_session: current().id,
         p_device: form.get('device') || null, p_domain: domain, p_blocked: form.get('action') === 'block'});
       await loadSessions();
-      tell(`Website policy v${version} saved. Paired browsers fetch it automatically.`);
+      tell(`Website policy v${version} saved. Paired browsers get it within 3 minutes.`);
     });
   });
   window.addEventListener('online', controls);

@@ -37,8 +37,11 @@ td:nth-child(3) { min-width: 8rem; max-width: 11rem; white-space: normal; overfl
 th, td { border-bottom: 1px solid #e0e9ef; padding: .55rem .45rem; }
 .pagination { justify-content: end; margin-top: .75rem; }
 @media print {
-  .top, #message, button, .controls, .pagination { display: none !important; }
+  @page { size: A4 landscape; margin: 10mm; }
+  .top, #message, #class-control, button, .controls, .pagination { display: none !important; }
   main { width: 100%; padding: 0; }
   .panel { border: 0; }
-  table { white-space: normal; }
+  .table-wrap { overflow: visible; }
+  table { white-space: normal; font-size: .7rem; }
+  th, td, td.page, td:nth-child(3) { min-width: 0; padding: .25rem; overflow-wrap: anywhere; }
 }

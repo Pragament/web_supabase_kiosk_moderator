@@ -1,6 +1,8 @@
 import {createClient} from '@supabase/supabase-js';
-import {combineActivity} from './activity.js';
+import {combineActivity, countTotals} from './activity.js';
 import {classControl} from './class-control.js';
+import {csvText} from './csv.js';
+import {formatDuration} from './duration.js';
 import {cachedRows, institutionDate, openCache, purge, readMetadata, supabaseSource, synchronize} from './sync.js';
 import {classLabels} from './class-names.js';
 import './style.css';
@@ -113,8 +115,14 @@ $('reset-password').addEventListener('submit', async (event) => {
 async function verifyAccess(signal) {
   const {data: {session: current}, error: sessionError} = await client.auth.getSession();
   if (sessionError || !current || (session && session.user.id !== current.user.id)) {
-    expiry = 0;
+    // Without a connection the sign-in stays valid and is checked again later.
+    if (sessionError?.name !== 'AuthRetryableFetchError') expiry = 0;
     throw new Error('Sign in to view activity.');
+  }
+  // A new sign-in is valid for an hour.
+  if (current.expires_at * 1000 < Date.now()) {
+    expiry = 0;
+    throw new Error('The clock of this computer is wrong. Set the date, time and time zone, then sign in.');
   }
   const {data: {user}, error: userError} = await client.auth.getUser(current.access_token);
   signal.throwIfAborted();
@@ -172,7 +180,6 @@ function run(task) {
 }
 
 function closeDashboard(message) {
-  expiry = 0;
   $('dashboard').hidden = true;
   rosterByClass.clear();
   controlPanel?.reset();
@@ -196,9 +203,10 @@ async function refreshLocal(state) {
   if (!isVerified() || signal?.aborted) return;
   const studentNames = new Map([...totals, ...usage].filter((row) => row.student_id && row.student_name)
     .map((row) => [JSON.stringify([row.class_code, row.student_id]), row.student_name]));
-  view = {totals, data: details ? combineActivity(usage, activity.map((row) => ({
+  const data = details ? combineActivity(usage, activity.map((row) => ({
     ...row, student_name: studentNames.get(JSON.stringify([row.class_code, row.student_id])),
-  }))) : totals};
+  }))) : totals;
+  view = {totals: details && !totals.length ? countTotals(data) : totals, data};
   selectOptions($('app-filter'), [...new Set([...view.data, ...totals].map((row) => row.app_name))].sort(), 'All applications');
   const last = meta.filter(Boolean).map((row) => row.syncedAt).sort()[0];
   const status = last && meta.every(Boolean)
@@ -240,7 +248,7 @@ function element(tag, text) {
   return node;
 }
 
-const duration = (seconds) => seconds == null ? 'Unavailable' : `${seconds} s`;
+const duration = formatDuration;
 function studentName(row) {
   const roster = rosterByClass.get(row.class_code) ?? [];
   if (row.student_session_id) {
@@ -324,6 +332,8 @@ function render(all = false) {
   }
   $('rows').replaceChildren(fragment);
   $('empty').hidden = !!rows.length;
+  $('empty').textContent = details || view.totals.length ? 'No records match this view.'
+    : 'There is no daily report for this day. Press "Load detailed activity" to see all records.';
   $('previous').disabled = page === 0;
   $('next').disabled = start + pageSize >= rows.length;
   $('page-info').textContent = rows.length ? `${start + 1}–${Math.min(start + pageSize, rows.length)} of ${rows.length}` : '';
@@ -371,12 +381,7 @@ $('next').addEventListener('click', () => { page++; render(); });
 $('print').addEventListener('click', () => { if (isVerified()) { render(true); window.print(); render(); } });
 $('csv').addEventListener('click', () => {
   if (!isVerified()) return;
-  const csvCell = (value) => {
-    let text = String(value ?? '');
-    if (/^\s*[=+@-]|^[\t\r\n]/.test(text)) text = "'" + text;
-    return '"' + text.replaceAll('"', '""') + '"';
-  };
-  const csv = [report.headings, ...report.rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+  const csv = csvText([report.headings, ...report.rows]);
   const url = URL.createObjectURL(new Blob([csv], {type: 'text/csv;charset=utf-8'}));
   const download = element('a', '');
   download.href = url;
@@ -438,7 +443,16 @@ window.addEventListener('offline', () => {
   if (session && expiry > 0) expiry = Math.min(session.expires_at * 1000, Date.now() + outageLimit);
   buttons();
 });
-window.addEventListener('online', buttons);
+window.addEventListener('online', () => {
+  buttons();
+  // Opens the dashboard again after an outage, with the saved data and without a request.
+  if (isVerified() && $('dashboard').hidden) {
+    $('login-panel').hidden = true;
+    $('dashboard').hidden = false;
+    tell('');
+    refreshLocal('Cached data');
+  }
+});
 // The client renews its own token, about once an hour.
 client?.auth.onAuthStateChange((event, renewed) => {
   if (event === 'TOKEN_REFRESHED' && session?.user.id === renewed?.user.id) session = renewed;
@@ -454,7 +468,7 @@ function startNewDay() {
 // Runs on a timer, so it must not make any requests.
 function checkDateAndAccess() {
   if (!$('dashboard').hidden && !isVerified()) {
-    closeDashboard('You were offline for too long. When you are online, reload the page or sign in.');
+    closeDashboard('No connection. The dashboard opens again by itself when the internet is back.');
   }
   const now = institutionDate();
   if (now !== today && !work) {

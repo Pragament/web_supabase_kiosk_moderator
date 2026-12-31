@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {combineActivity} from './activity.js';
+import {combineActivity, countTotals} from './activity.js';
 
 const start = Date.parse('2026-12-30T05:00:00Z');
 const row = (id, seconds, fields = {}) => ({
@@ -33,4 +33,11 @@ test('opens of other students, computers, classes and apps are not joined', () =
     {process_name: 'notepad.exe'}];
   const rows = combineActivity([row('u1', 0)], others.map((fields, index) => opened(`a${index}`, 0, fields)));
   assert.equal(rows.length, 6);
+});
+
+test('without a daily report the numbers come from the list', () => {
+  const totals = countTotals(combineActivity([row('u1', 0, {usage_duration_seconds: 40}), row('u2', 9)],
+    [row('b1', 2, {action: 'BLOCKED'})]));
+  assert.deepEqual(totals.map((item) => [item.total_usage_seconds, item.total_open_count, item.total_blocked_count]),
+    [[40, 1, 0], [null, 1, 0], [null, 0, 1]]);
 });
