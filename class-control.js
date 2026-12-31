@@ -13,7 +13,6 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
   const tell = (message) => { $('class-message').textContent = message; };
   let sessions = [];
   let pending = false;
-  let refreshing = false;
   let shownMode = {};
   let generation = 0;
   let rules = [];
@@ -38,6 +37,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     for (const id of ['create-class', 'app-rule', 'website-rule']) {
       for (const item of $(id).elements) item.disabled = !ready || (id !== 'create-class' && !current()?.active);
     }
+    $('refresh-class').disabled = !ready;
     $('start-class').disabled = !ready || !$('managed-class').value;
     $('end-class').disabled = !ready || !current()?.active;
     $('copy-code').disabled = !ready || !current()?.active;
@@ -161,7 +161,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     if (!unsaved) $('app-mode').value = selected.app_mode;
     shownMode = {session: selected.id, mode: selected.app_mode};
   }
-  async function loadSessions() {
+  async function loadSessions(selectedId) {
     const version = generation;
     const code = $('managed-class').value;
     const next = code ? await rpc('kiosk_class_sessions', {p_class: code}) : [];
@@ -169,8 +169,10 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     sessions = next;
     reloadOptions($('managed-session'), sessions.map((row) =>
       [`${row.active ? 'Active' : 'Ended'} · ${new Date(row.started_at).toLocaleString('en-IN', {timeZone: 'Asia/Kolkata'})}`, row.id]));
+    if (selectedId) $('managed-session').value = selectedId;
     $('class-code').textContent = current()?.active ? `Join code ${current().join_code} · Policy v${current().policy_version}` : '';
     showMode(current());
+    $('class-updated').textContent = `Last updated ${new Date().toLocaleTimeString('en-IN', {timeZone: 'Asia/Kolkata'})}`;
     await presence();
     await loadComputers(code, version);
     const selected = current();
@@ -199,20 +201,9 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
   }
   async function run(task) {
     if (!allowed() || pending) return;
-    // A teacher's action replaces a background refresh that is still loading.
-    if (refreshing) generation++;
     pending = true;
     controls();
     try { await task(); } catch (error) { tell(error.message); } finally { pending = false; controls(); }
-  }
-  // Reloads the data without switching off the fields, so typing is not interrupted.
-  async function refresh() {
-    if (!allowed() || pending || refreshing) return;
-    const version = generation;
-    refreshing = true;
-    try { await loadSessions(); } catch (error) {
-      if (version === generation) tell(error.message);
-    } finally { refreshing = false; controls(); }
   }
   function reset() {
     generation++;
@@ -223,13 +214,14 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
     $('app-policy-rows').replaceChildren();
     for (const id of ['managed-class', 'managed-session', 'class-presence', 'policy-target',
       'website-target', 'website-rule-rows', 'website-policy-status', 'computer-rows', 'computer-status']) $(id).replaceChildren();
-    for (const id of ['class-code', 'class-message']) $(id).textContent = '';
+    for (const id of ['class-code', 'class-message', 'class-updated']) $(id).textContent = '';
     panel.open = false;
     controls();
   }
   panel.addEventListener('toggle', () => { controls(); if (panel.open) run(loadClasses); });
-  $('managed-class').addEventListener('change', () => run(loadSessions));
-  $('managed-session').addEventListener('change', () => run(loadSessions));
+  $('managed-class').addEventListener('change', () => run(() => loadSessions()));
+  $('refresh-class').addEventListener('click', () => run(() => loadSessions()));
+  $('managed-session').addEventListener('change', () => run(() => loadSessions()));
   $('policy-target').addEventListener('change', renderPolicy);
   $('create-class').addEventListener('submit', (event) => {
     event.preventDefault();
@@ -246,9 +238,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
   });
   $('start-class').addEventListener('click', () => run(async () => {
     const id = await rpc('kiosk_start_class', {p_class: $('managed-class').value});
-    await loadSessions();
-    $('managed-session').value = id;
-    await loadSessions();
+    await loadSessions(id);
     tell('Class started.');
   }));
   $('end-class').addEventListener('click', () => run(async () => {
@@ -296,8 +286,7 @@ export function classControl(client, authorized, onClassCreated, onPresence) {
       tell(`Website policy v${version} saved. Paired browsers fetch it automatically.`);
     });
   });
-  window.addEventListener('online', () => { controls(); refresh(); });
+  window.addEventListener('online', controls);
   window.addEventListener('offline', controls);
-  setInterval(() => { if (allowed() && !document.hidden) refresh(); }, 15000);
   return {reset};
 }

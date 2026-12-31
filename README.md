@@ -31,9 +31,13 @@ Auth redirect configuration with the project administrator if enabling
 password recovery on the hosted URL.
 
 The detailed activity shows the title and address of each visited page, also in
-the CSV export. Today's list refreshes by itself every 15 seconds. The database
-needs migration `20261230000200` of `java_pc_kiosk` first. Without it, detailed
-activity cannot be loaded.
+the CSV export. The database needs migration `20261230000200` of `java_pc_kiosk`
+first. Without it, detailed activity cannot be loaded.
+
+To keep Supabase usage low, the dashboard has no timed refresh. It loads data
+when the teacher opens or changes something, and with **Sync Latest Activity** for
+the report and **Refresh** for the class part. Without a connection it closes
+after 15 minutes.
 
 The included tests exercise the browser-side IndexedDB cache and sync logic.
 Database and extension integration tests stay in the original repository.

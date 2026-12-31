@@ -15,7 +15,7 @@ const db = openCache();
 const summary = 'daily_summary';
 const detailStreams = ['usage_logs', 'pc_activity_logs'];
 const pageSize = 100;
-const renewBefore = 2 * 60 * 1000;
+const outageLimit = 15 * 60 * 1000;
 const timeFormat = new Intl.DateTimeFormat('en-IN', {
   timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short',
 });
@@ -33,20 +33,17 @@ let details = false;
 let today = institutionDate();
 let work;
 let controller;
-let renewal;
-let renewing;
-let signingOut = false;
 let page = 0;
 let view = {data: [], totals: []};
 const rosterByClass = new Map();
 let report = {headings: [], rows: []};
-let liveWork = false;
 const pageColumn = 4; // title and address stand after the application
-const listOpen = CSS.supports('selector(:open)') ? 'select:open' : null;
 const tell = (text) => { $('message').textContent = text; };
 const owner = () => [project, session.user.id];
 const names = () => details ? [summary, ...detailStreams] : [summary];
-const isVerified = () => !!session && Date.now() < expiry;
+// The time limit counts only while offline, so staying signed in needs no repeated checks.
+// The database still checks the teacher's access on every request.
+const isVerified = () => !!session && expiry > 0 && (online() || Date.now() < expiry);
 const classes = () => $('class-filter').value ? [$('class-filter').value] : allowed;
 const controlPanel = client ? classControl(client, isVerified, async () => {
   await run((signal) => loadView(signal, true));
@@ -62,11 +59,10 @@ function selectOptions(select, entries, first, labelOf = (value) => value) {
 }
 
 function buttons() {
-  const busy = !!work && !liveWork;
-  $('sync').disabled = busy || !online() || !allowed.length;
-  $('details').disabled = busy || details || !online() || !allowed.length;
-  $('date').disabled = busy;
-  $('class-filter').disabled = busy;
+  $('sync').disabled = !!work || !online() || !allowed.length;
+  $('details').disabled = !!work || details || !online() || !allowed.length;
+  $('date').disabled = !!work;
+  $('class-filter').disabled = !!work;
   $('connectivity').textContent = online() ? 'Online' : 'Offline';
 }
 
@@ -151,14 +147,11 @@ async function verifyAccess(signal) {
   classNames = labels;
   selectOptions($('class-filter'), [...allowed].sort((a, b) => classNames.get(a).localeCompare(classNames.get(b), 'en', {numeric: true})),
     'All assigned classes', (code) => classNames.get(code));
-  expiry = Math.min(current.expires_at * 1000, Date.now() + 15 * 60 * 1000);
+  expiry = Math.min(current.expires_at * 1000, Date.now() + outageLimit);
 }
 
-function run(task, live = false) {
-  if (work && !liveWork) return work;
-  // The teacher's own request replaces a live refresh that is still running.
-  if (work) controller.abort();
-  liveWork = live;
+function run(task) {
+  if (work) return work;
   controller = new AbortController();
   const {signal} = controller;
   const job = Promise.resolve().then(() => task(signal));
@@ -173,40 +166,19 @@ function run(task, live = false) {
     }
     tell(error.message || 'The activity request failed.');
   }).finally(() => {
-    if (work !== job) return;
     work = null;
-    liveWork = false;
     buttons();
   });
 }
 
 function closeDashboard(message) {
+  expiry = 0;
   $('dashboard').hidden = true;
   rosterByClass.clear();
   controlPanel?.reset();
   $('login-panel').hidden = false;
   clearView();
   tell(message);
-}
-
-// Checks the teacher's access again in the background, without blocking the page.
-function renewAccess() {
-  if (renewing) return;
-  renewal = new AbortController();
-  const {signal} = renewal;
-  const before = JSON.stringify(allowed);
-  renewing = verifyAccess(signal).then(async () => {
-    signal.throwIfAborted();
-    if ($('dashboard').hidden) {
-      $('dashboard').hidden = false;
-      tell('');
-    }
-    if (JSON.stringify(allowed) !== before) await refreshLocal('Cached data');
-  }).catch((error) => {
-    // While the last check is still valid, a failed one is repeated at the next tick.
-    if (signal.aborted || isVerified()) return;
-    closeDashboard(`${error.message} Reload the page to try again, or sign in.`);
-  }).finally(() => { renewing = undefined; });
 }
 
 async function refreshLocal(state) {
@@ -260,30 +232,6 @@ async function loadView(signal, initialOnly, previouslyVerified = false) {
     const {added, updated, deleted} = result.counts;
     tell(`Synchronization complete. ${added} new, ${updated} updated, ${deleted} removed.`);
   }
-}
-
-const liveProblem = 'Live refresh failed. Trying again.';
-
-// Keeps today's detailed activity up to date without a click. Waits while the teacher has a list open.
-function refreshLive() {
-  if (!details || work || !online() || !isVerified() || !classes().length || document.hidden
-    || $('date').value !== institutionDate() || (listOpen && document.querySelector(listOpen))) return;
-  run(async (signal) => {
-    try {
-      const result = await synchronize({
-        db, owner: owner(), classes: classes(), date: $('date').value, names: names(), initialOnly: false,
-        source: supabaseSource(client, signal),
-        validate: () => { signal.throwIfAborted(); if (!isVerified()) throw new Error('Teacher access expired.'); },
-      });
-      signal.throwIfAborted();
-      if (result) await refreshLocal('Live');
-      if ($('message').textContent === liveProblem) tell('');
-    } catch (error) {
-      signal.throwIfAborted();
-      if (!isVerified()) throw error;
-      tell(liveProblem);
-    }
-  }, true);
 }
 
 function element(tag, text) {
@@ -460,9 +408,7 @@ $('login-form').addEventListener('submit', (event) => {
 $('logout').addEventListener('click', async () => {
   if (!session) return;
   const signedOutOwner = owner();
-  signingOut = true;
   controller?.abort();
-  renewal?.abort();
   expiry = 0;
   $('dashboard').hidden = true;
   rosterByClass.clear();
@@ -471,7 +417,6 @@ $('logout').addEventListener('click', async () => {
   tell('Signing out…');
   try {
     await work?.catch(() => {});
-    await renewing;
     await purge(db, signedOutOwner);
   } catch {
     tell('Could not erase browser storage. Clear this site’s data on shared computers.');
@@ -485,33 +430,31 @@ $('logout').addEventListener('click', async () => {
       classNames = new Map();
       $('login-panel').hidden = false;
       if ($('message').textContent === 'Signing out…') tell('');
-      signingOut = false;
     }
   }
 });
 
-window.addEventListener('offline', buttons);
-window.addEventListener('online', () => {
+window.addEventListener('offline', () => {
+  if (session && expiry > 0) expiry = Math.min(session.expires_at * 1000, Date.now() + outageLimit);
   buttons();
-  if (session) run(async (signal) => {
-    await verifyAccess(signal);
-    $('dashboard').hidden = false;
-    $('login-panel').hidden = true;
-    await refreshLocal('Cached data');
-  });
 });
+window.addEventListener('online', buttons);
+// The client renews its own token, about once an hour.
+client?.auth.onAuthStateChange((event, renewed) => {
+  if (event === 'TOKEN_REFRESHED' && session?.user.id === renewed?.user.id) session = renewed;
+});
+// Shows the new date without loading it. The teacher syncs when needed.
+function startNewDay() {
+  details = true;
+  page = 0;
+  clearView();
+  refreshLocal('Cached data');
+  tell('A new day has started. Press Sync Latest Activity to load it.');
+}
+// Runs on a timer, so it must not make any requests.
 function checkDateAndAccess() {
-  if (signingOut) return;
-  if (session && $('login-panel').hidden && Date.now() > expiry - renewBefore) {
-    if (online()) {
-      if (!isVerified()) {
-        // For example after the computer was asleep.
-        $('dashboard').hidden = true;
-        tell('Checking your access…');
-      }
-      renewAccess();
-    } else if (!isVerified()) closeDashboard('Verify your session online to view cached activity.');
-    if (renewing && !isVerified()) return;
+  if (!$('dashboard').hidden && !isVerified()) {
+    closeDashboard('You were offline for too long. When you are online, reload the page or sign in.');
   }
   const now = institutionDate();
   if (now !== today && !work) {
@@ -520,12 +463,12 @@ function checkDateAndAccess() {
     $('date').max = today;
     if (followingToday) {
       $('date').value = today;
-      if (isVerified()) changeDate();
+      if (isVerified()) startNewDay();
     }
   }
 }
 document.addEventListener('visibilitychange', checkDateAndAccess);
-setInterval(() => { checkDateAndAccess(); refreshLive(); }, 15000);
+setInterval(checkDateAndAccess, 15000);
 buttons();
 if (!client) {
   $('login-form').querySelector('button').disabled = true;
