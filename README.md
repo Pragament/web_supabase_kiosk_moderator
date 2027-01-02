@@ -40,8 +40,18 @@ Database and extension integration tests stay in the original repository.
 
 ## GitHub Pages
 
-Under Settings > Pages, select GitHub Actions as the source. In Settings >
-Secrets and variables > Actions > Variables, set VITE_SUPABASE_URL and
-VITE_SUPABASE_PUBLISHABLE_KEY using the shared intranet quiz project values.
-Run "Deploy teacher dashboard to GitHub Pages" from Actions, or push to main.
-The workflow builds and publishes dist. Use only the publishable API key.
+The dashboard is published at
+https://pragament.github.io/web_supabase_kiosk_moderator/ with every push to
+develop. A pull request only checks that the build works. A repository admin sets
+this up once:
+
+1. Settings > Secrets and variables > Actions > **Variables** > New repository
+   variable. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY with the
+   values from "Run locally". The key must start with sb_publishable_. Never use
+   a secret or service_role key: everything in the built page is public.
+2. Settings > Pages > Build and deployment > Source: **GitHub Actions**.
+3. Settings > Environments > github-pages > Deployment branches: add develop.
+4. Push to develop, or run "Deploy teacher dashboard to GitHub Pages" on develop
+   from the Actions tab. After a change of a variable, run it again.
+
+The address is fixed in vite.config.js. For another host, change base there.

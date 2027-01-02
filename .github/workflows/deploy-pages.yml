@@ -1,21 +1,14 @@
 name: Deploy teacher dashboard to GitHub Pages
 on:
   push:
-    branches: [main]
+    branches: [develop]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
-concurrency:
-  group: github-pages
-  cancel-in-progress: false
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
@@ -24,16 +17,42 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      - name: Build dashboard
+      # A pull request only proves that the build works. It gets made-up values and is never published.
+      - name: Check the two repository variables
+        if: github.event_name != 'pull_request'
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: |
-          node -e 'if (!process.env.VITE_SUPABASE_URL?.startsWith("https://") || !process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.startsWith("sb_publishable_")) throw new Error("Set the two VITE Supabase repository variables before deploying")'
-          npm run build
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d
+          where="Set it in Settings > Secrets and variables > Actions > Variables."
+          [[ "$VITE_SUPABASE_URL" =~ ^https://[a-z0-9]+\.supabase\.co/?$ ]] || { echo "::error::VITE_SUPABASE_URL is missing or not a Supabase address. $where"; exit 1; }
+          [[ "$VITE_SUPABASE_PUBLISHABLE_KEY" == sb_publishable_* ]] || { echo "::error::VITE_SUPABASE_PUBLISHABLE_KEY is missing or not a publishable key (sb_publishable_...). $where"; exit 1; }
+      - name: Build the dashboard
+        env:
+          VITE_SUPABASE_URL: ${{ github.event_name == 'pull_request' && 'https://example.supabase.co' || vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ github.event_name == 'pull_request' && 'sb_publishable_example' || vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+        run: npm run build
+      - name: Check the addresses in the built page
+        run: |
+          grep -q 'src="/web_supabase_kiosk_moderator/assets/' dist/index.html
+          ! grep -q 'src="/main.js"' dist/index.html
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
         with:
           path: dist
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
